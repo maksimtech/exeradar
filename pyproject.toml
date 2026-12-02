@@ -36,6 +36,11 @@ dependencies = [
     "typer>=0.9.0",
     "rich>=13.0.0",
     "httpx>=0.27.0",
+    # One job only: checking that a countersignature is the one its authority
+    # signed, over this signature (RFC 3161, RFC 5652). asn1crypto decodes and
+    # does not verify, and LIEF believes the token; a forged or transplanted
+    # one hid an expired certificate (#92).
+    "cryptography>=50.0.2",
 ]
 
 [project.urls]

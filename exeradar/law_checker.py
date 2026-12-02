@@ -245,7 +245,7 @@ def findings_of(result: ExeResult, *, now: datetime | None = None) -> dict[str, 
             # which is why LIEF still verifies this repository's own fixture.
             if leaf and expiry is not None and expiry < now and not signature.timestamp:
                 found["certificate_expired"] = [
-                    f"{leaf.subject} expired on {leaf.valid_to}, with no RFC3161 countersignature"
+                    f"{leaf.subject} expired on {leaf.valid_to}, with no countersignature that verifies"
                 ]
 
     # Only for a binary that could contact one. Five of fourteen driver
