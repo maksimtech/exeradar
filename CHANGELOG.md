@@ -130,6 +130,16 @@ no version in this file has ever matched — 40 is not a month, and
   54 without the network they reach (Taskmgr.exe delay-loads IPHLPAPI, MDEServer.exe WS2_32), 56
   without their cryptography, and the hard-coded-address finding without its premise. Both tables are
   read now; `Import.delayed` says which one a DLL came from, and the report marks it "delay-loaded".
+- **A certificate LIEF cannot read no longer hides the signer and the chain (#100).** LIEF
+  (mbedtls) stops reading a signature's certificates at the first one it refuses. In a signed
+  binary from a widely installed application, measured on 2026-12-02, that was the first of five:
+  a root signed with MD2, which mbedtls no longer parses. The chain came back empty and the signer
+  as "none stated", on a file Windows validates, and `certificate_expired` had nothing to read.
+  The certificates are now also read with asn1crypto, and when it finds more than LIEF its list
+  is used, written as LIEF writes it: mbedtls's short names and the ones LIEF adds for EV
+  certificates, `,=+<>#;"\` escaped, a control byte dropped. Of 1,471 signed files of a Windows
+  installation and a game library, LIEF reads every certificate of 1,469, and there the two
+  lists are the same, field by field; of the other two, that binary and a driver, it read none.
 - **A signed PE is no longer reported with an overlay made of its own signature (#83).** The overlay
   was every byte past the last section, and the PE/COFF specification puts the certificate table
   there: all 231 signed System32 files measured on 2026-11-27 had nothing else past their sections,
