@@ -584,6 +584,21 @@ def _annex_point(table: _Element) -> tuple[str, str] | None:
     return None
 
 
+def _tables_within(node: _Element) -> Iterator[_Element]:
+    """The tables inside `node`, not those inside them.
+
+    A numbered point's lettered points are the tables in it; a table inside a
+    lettered point is a sub-point of that letter and part of its text. Read at
+    every depth, a roman (i) inside j) was taken for the letter i) (#104).
+    """
+    for child in node.children:
+        if isinstance(child, _Element):
+            if child.tag == "table":
+                yield child
+            else:
+                yield from _tables_within(child)
+
+
 def _parse_annex(root: _Element, unit: str) -> dict[str, str]:
     """Text of an annex part, its numbered points and their lettered points.
 
@@ -622,9 +637,7 @@ def _parse_annex(root: _Element, unit: str) -> dict[str, str]:
             ref = f"{where}({number})"
             texts[ref] = text
             lines.append(text)
-            for nested in _elements(child):
-                if nested.tag != "table" or nested is child:
-                    continue
+            for nested in _tables_within(child):
                 letter = _annex_point(nested)
                 if letter is not None:
                     texts[f"{ref}({letter[0]})"] = letter[1]

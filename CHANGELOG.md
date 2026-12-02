@@ -117,6 +117,11 @@ no version in this file has ever matched — 40 is not a month, and
 
 ### Fixed
 
+- **A sub-point nested in an annex letter no longer takes that letter's place (#104).** Every table
+  at any depth under a numbered point was read as one of its lettered points, so a roman `(i)`
+  inside `j)` was written over the letter `i)`: `Allegato I, Parte I(2)(i)` would have carried the
+  text of the sub-point. Only the tables directly in a numbered point are its letters now; one
+  inside a letter stays in that letter's text. Latent: the CRA points exeradar cites were right.
 - **Bytes between sections no longer make a valid signature `signature_invalid` (#102).**
   - **What LIEF does:** it hands the bytes between two sections to the section that follows in the
     section table, and an uninitialised `.bss` there, with no bytes in the file, loses them.
