@@ -575,17 +575,27 @@ def _verify(public_key: bytes, value: bytes, scheme, data: bytes, algorithm: str
 
 
 def _certificate_named(sid, certificates):
-    """The certificate a signer identifier points at, out of the ones present."""
+    """The certificate a signer identifier points at, out of the ones present.
+
+    The issuer is compared on its DER bytes first, and as a name (RFC 5280
+    §7.1, asn1crypto's `==`) only when the bytes differ: the comparison as a
+    name prepares every string of both, and was most of the time a timestamp
+    took to check (CodSpeed, 2026-12-02: 22.9 to 30.1 ms). A signer almost
+    always copies its issuer from its certificate, byte for byte.
+    """
     from asn1crypto import x509
 
+    if sid.name == "issuer_and_serial_number":
+        serial = sid.chosen["serial_number"].native
+        issuer = sid.chosen["issuer"]
+        issuer_der = issuer.dump()
     for wrapped in certificates or ():
         certificate = wrapped.chosen
         if not isinstance(certificate, x509.Certificate):
             continue
         if sid.name == "issuer_and_serial_number":
-            if (
-                certificate.serial_number == sid.chosen["serial_number"].native
-                and certificate.issuer == sid.chosen["issuer"]
+            if certificate.serial_number == serial and (
+                certificate.issuer.dump() == issuer_der or certificate.issuer == issuer
             ):
                 return certificate
         elif sid.name == "subject_key_identifier" and certificate.key_identifier == sid.chosen.native:

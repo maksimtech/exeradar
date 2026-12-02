@@ -26,7 +26,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from asn1crypto import cms, tsp
+from asn1crypto import cms, tsp, x509
 
 from exeradar import signature
 from exeradar.formats import pe
@@ -327,3 +327,54 @@ def test_an_authority_named_by_its_key_identifier_is_found():
 
     assert signature._certificate_named(by_key, certificates).dump() == named.dump()
     assert signature._certificate_named(unknown, certificates) is None
+
+
+def _token_signer_and_certificates():
+    content = cms.ContentInfo.load(_python_der())
+    signer = content["content"]["signer_infos"][0]
+    token = next(a for a in signer["unsigned_attrs"] if a["type"].native == "microsoft_time_stamp_token")
+    signed = token["values"][0]["content"]
+    sid = signed["signer_infos"][0]["sid"]
+    return sid, signed["certificates"]
+
+
+def _reencoded(name: x509.Name) -> x509.Name:
+    """`name` in the same order, its strings as upper-case UTF8String: other
+    bytes, the same name under RFC 5280 §7.1."""
+    rdns = []
+    for rdn in name.chosen:
+        values = []
+        for attribute in rdn:
+            value = attribute["value"]
+            if isinstance(value, x509.DirectoryString):
+                value = x509.DirectoryString(name="utf8_string", value=value.native.upper())
+            values.append(x509.NameTypeAndValue({"type": attribute["type"].dotted, "value": value}))
+        rdns.append(x509.RelativeDistinguishedName(values))
+    return x509.Name(name="", value=x509.RDNSequence(rdns))
+
+
+def test_an_issuer_written_with_other_bytes_still_names_the_authority():
+    """The issuer and serial are compared on their DER bytes first, for speed,
+    and as names when the bytes differ: a signer may spell its issuer with
+    another string type or case (RFC 5280 §7.1), and it is still the same."""
+    sid, certificates = _token_signer_and_certificates()
+    named = signature._certificate_named(sid, certificates)
+    issuer = sid.chosen["issuer"]
+    other_bytes = _reencoded(issuer)
+    assert other_bytes.dump() != issuer.dump() and other_bytes == issuer
+
+    spelled = cms.SignerIdentifier({"issuer_and_serial_number": {
+        "issuer": other_bytes, "serial_number": sid.chosen["serial_number"].native}})
+
+    assert signature._certificate_named(spelled, certificates).dump() == named.dump()
+
+
+def test_the_right_serial_under_another_issuer_names_nothing():
+    sid, certificates = _token_signer_and_certificates()
+    named = signature._certificate_named(sid, certificates)
+    assert named.subject != sid.chosen["issuer"]
+
+    elsewhere = cms.SignerIdentifier({"issuer_and_serial_number": {
+        "issuer": named.subject, "serial_number": sid.chosen["serial_number"].native}})
+
+    assert signature._certificate_named(elsewhere, certificates) is None
