@@ -117,6 +117,11 @@ no version in this file has ever matched — 40 is not a month, and
 
 ### Fixed
 
+- **A nested Normattiva point no longer overwrites the point that holds it (#106).** Every
+  `pointedList-rest-akn` at any depth in a paragraph was read as one of its points, so a list
+  inside point `a)` whose first item is also `a)` was written over it: the cited `(1)(a)` would
+  have carried the sub-point alone. Only the outermost lists are the paragraph's points now; a
+  nested one stays in the text of its point. Latent: no recorded Normattiva page has nested lists.
 - **A sub-point nested in an annex letter no longer takes that letter's place (#104).** Every table
   at any depth under a numbered point was read as one of its lettered points, so a roman `(i)`
   inside `j)` was written over the letter `i)`: `Allegato I, Parte I(2)(i)` would have carried the
