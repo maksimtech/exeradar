@@ -117,6 +117,12 @@ no version in this file has ever matched — 40 is not a month, and
 
 ### Fixed
 
+- **A law page whose charset is no text encoding is a fetch error (#98).** httpx keeps any
+  charset `codecs.lookup` knows, and `base64`, `hex`, `rot13` and `zlib` are codecs but no text
+  encodings: decoding the body with one raised `LookupError`, which nothing caught. A 200 with
+  `Content-Type: text/html; charset=base64` skipped the EUR-Lex fallback and the cache, and no
+  provision was cited. It is now a `LawFetchError` that names the charset, and the fallback and the
+  cache apply as for any other fetch error.
 - **Delay-loaded imports are read, so a binary that delay-loads WS2_32 reaches the network (#81).**
   A PE has two import tables: the ordinary one, and the delay-load one (data directory 13) that MSVC's
   `/DELAYLOAD` fills. The binary calls those functions all the same, from their first use. Only the
