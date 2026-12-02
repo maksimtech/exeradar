@@ -117,6 +117,12 @@ no version in this file has ever matched — 40 is not a month, and
 
 ### Fixed
 
+- **A law page whose charset is no text encoding is a fetch error (#98).** httpx keeps any
+  charset `codecs.lookup` knows, and `base64`, `hex`, `rot13` and `zlib` are codecs but no text
+  encodings: decoding the body with one raised `LookupError`, which nothing caught. A 200 with
+  `Content-Type: text/html; charset=base64` skipped the EUR-Lex fallback and the cache, and no
+  provision was cited. It is now a `LawFetchError` that names the charset, and the fallback and the
+  cache apply as for any other fetch error.
 - **Delay-loaded imports are read, so a binary that delay-loads WS2_32 reaches the network (#81).**
   A PE has two import tables: the ordinary one, and the delay-load one (data directory 13) that MSVC's
   `/DELAYLOAD` fills. The binary calls those functions all the same, from their first use. Only the
@@ -124,6 +130,16 @@ no version in this file has ever matched — 40 is not a month, and
   54 without the network they reach (Taskmgr.exe delay-loads IPHLPAPI, MDEServer.exe WS2_32), 56
   without their cryptography, and the hard-coded-address finding without its premise. Both tables are
   read now; `Import.delayed` says which one a DLL came from, and the report marks it "delay-loaded".
+- **A certificate LIEF cannot read no longer hides the signer and the chain (#100).** LIEF
+  (mbedtls) stops reading a signature's certificates at the first one it refuses. In a signed
+  binary from a widely installed application, measured on 2026-12-02, that was the first of five:
+  a root signed with MD2, which mbedtls no longer parses. The chain came back empty and the signer
+  as "none stated", on a file Windows validates, and `certificate_expired` had nothing to read.
+  The certificates are now also read with asn1crypto, and when it finds more than LIEF its list
+  is used, written as LIEF writes it: mbedtls's short names and the ones LIEF adds for EV
+  certificates, `,=+<>#;"\` escaped, a control byte dropped. Of 1,471 signed files of a Windows
+  installation and a game library, LIEF reads every certificate of 1,469, and there the two
+  lists are the same, field by field; of the other two, that binary and a driver, it read none.
 - **A signed PE is no longer reported with an overlay made of its own signature (#83).** The overlay
   was every byte past the last section, and the PE/COFF specification puts the certificate table
   there: all 231 signed System32 files measured on 2026-11-27 had nothing else past their sections,
@@ -131,12 +147,31 @@ no version in this file has ever matched — 40 is not a month, and
   that was read no longer counts; what is appended after it still does, and a certificate table in
   which no signature was read stays unexplained, as it is for the strings. The strings still skip
   everything past the last section.
+- **A URL that ends in a version keeps its last 0 (#96).** A certificate stores a URL followed by
+  the DER tag `0` and perhaps a length byte, and the strings remove that tail when what is left
+  ends in a dot and some text. A version satisfies that too: `…/OneCollector/1.0/` was reported as
+  `…/OneCollector/1`, `https://graph.microsoft.com/v1.0` as `…/v1`, `…#X509` after `-1.0` as
+  `…#X5`. On the 4,477 PE files of System32, 49 distinct URLs came out as addresses that do not
+  exist. The tail is now removed only after a file name or a host: a dot, a letter, then letters
+  or digits (`.crl`, `.p7c`, `.com`), with percent-encoded characters allowed after them, as in
+  Microsoft's `….crl%20`. Every DER tail in those files is still removed.
 - **`OpenProcessToken` no longer makes a binary "process" (#84).** The `openprocess` prefix, meant
   for `OpenProcess`, which opens another process, also took `OpenProcessToken`. That call opens a
   process's access token, nearly always the binary's own, to read or adjust its privileges, and
   touches no other process. On 944 System32 files measured on 2026-11-27, 96 of the 372 marked
   "process" were marked for that alone; now 276 are. It is excluded the way `Register*` is from
   `reg`, and `OpenProcess` stays "process".
+- **Normattiva's footnote references and omissis are not hashed as law text, and the law's own
+  brackets are kept (#94).** Normattiva shows amended text as `((…))` in an `ins-akn` element,
+  and uses the same element for `((57))`, a reference to a footnote, and `((...))`, where words
+  were repealed. Every `((` and `))` was replaced by a space, and a `))` closing a nested reference
+  ("lettera b))") went with them.
+  Latent here: art. 24 of D.Lgs. 138/2024, the one article cited from Normattiva, has no
+  markers on its page; in apkradar and cookieradar CdC 49 and 21 were hashed with " 57".
+  The markers are now dropped and only Normattiva's brackets removed, on the page's tree. Each
+  cached entry records the version of the normalisation (`normalisation`, 2), and an entry from
+  before whose hash moved is replaced without "the text … changed since the last audit": the
+  code moved it, not the law. Same change as maksimtech/apkradar#161.
 
 ### Security
 
