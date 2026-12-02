@@ -646,18 +646,23 @@ def _verify(public_key: bytes, value: bytes, scheme, data: bytes, algorithm: str
     signature algorithm, `algorithm` its digest algorithm. The keys timestamp
     authorities sign with: RSA, in PKCS#1 v1.5 or PSS, and ECDSA. Anything else
     raises ValueError, and the timestamp is then not counted rather than taken
-    on trust.
+    on trust. So does MD5, whose collisions are chosen-prefix: a signature over
+    it proves no time even when it holds.
     """
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 
     hashes_by_name: dict[str, hashes.HashAlgorithm] = {
-        "md5": hashes.MD5(), "sha1": hashes.SHA1(), "sha224": hashes.SHA224(),
+        "sha1": hashes.SHA1(), "sha224": hashes.SHA224(),
         "sha256": hashes.SHA256(), "sha384": hashes.SHA384(), "sha512": hashes.SHA512(),
     }
-    if algorithm not in hashes_by_name:
-        raise ValueError(f"digest algorithm {algorithm} is not supported")
-    chosen = hashes_by_name[algorithm]
+
+    def hash_named(name: str) -> hashes.HashAlgorithm:
+        if name not in hashes_by_name:
+            raise ValueError(f"digest algorithm {name} is not supported")
+        return hashes_by_name[name]
+
+    chosen = hash_named(algorithm)
     key = serialization.load_der_public_key(public_key)
 
     if isinstance(key, rsa.RSAPublicKey):
@@ -665,10 +670,10 @@ def _verify(public_key: bytes, value: bytes, scheme, data: bytes, algorithm: str
             parameters = scheme["parameters"]
             mask = parameters["mask_gen_algorithm"]["parameters"]["algorithm"].native
             pss = padding.PSS(
-                mgf=padding.MGF1(hashes_by_name[mask]),
+                mgf=padding.MGF1(hash_named(mask)),
                 salt_length=parameters["salt_length"].native,
             )
-            key.verify(value, data, pss, hashes_by_name[parameters["hash_algorithm"]["algorithm"].native])
+            key.verify(value, data, pss, hash_named(parameters["hash_algorithm"]["algorithm"].native))
         else:
             key.verify(value, data, padding.PKCS1v15(), chosen)
     elif isinstance(key, ec.EllipticCurvePublicKey):

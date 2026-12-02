@@ -275,6 +275,43 @@ def test_a_digest_algorithm_not_known_is_refused_not_trusted():
         signature._verify(b"", b"", None, DATA, "sha3_256")
 
 
+def test_an_md5_signature_is_refused_not_trusted():
+    """MD5 collisions are chosen-prefix since 2007 and forged a code-signing
+    certificate in 2012 (Flame): a timestamp signed over MD5 proves no time,
+    even when the signature holds."""
+    from asn1crypto import algos
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import padding, rsa
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    value = key.sign(DATA, padding.PKCS1v15(), hashes.MD5())
+    scheme = algos.SignedDigestAlgorithm({"algorithm": "md5_rsa"})
+
+    with pytest.raises(ValueError, match="md5 is not supported"):
+        signature._verify(_public(key), value, scheme, DATA, "md5")
+
+
+@pytest.mark.parametrize(("hash_algorithm", "mask"), [("sha3_256", "sha256"), ("sha256", "md5")])
+def test_pss_parameters_not_known_are_refused_not_trusted(hash_algorithm, mask):
+    """PSS names its own hash and mask: one not supported is refused the same
+    way, not a KeyError that escapes `_signer_problem`."""
+    from asn1crypto import algos
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    scheme = algos.SignedDigestAlgorithm({
+        "algorithm": "rsassa_pss",
+        "parameters": {
+            "hash_algorithm": {"algorithm": hash_algorithm},
+            "mask_gen_algorithm": {"algorithm": "mgf1", "parameters": {"algorithm": mask}},
+            "salt_length": 32,
+        },
+    })
+
+    with pytest.raises(ValueError, match="is not supported"):
+        signature._verify(_public(key), b"\x00" * 256, scheme, DATA, "sha256")
+
+
 def test_a_signature_that_cannot_be_checked_is_not_counted(monkeypatch):
     def cannot(*_):
         raise ValueError("no such curve")
