@@ -117,6 +117,11 @@ no version in this file has ever matched — 40 is not a month, and
 
 ### Fixed
 
+- **An annex table with more than one row keeps every row (#108).** Only the first row of a point's
+  table was read: a table holding 1) and 2) gave "1) uno", and "due" was in neither the text nor its
+  hash. Every row is read now: one with a label is a point, one without continues the point before
+  it, and a point's lettered points are the tables in its own cells. Latent: the CRA excerpt lays
+  out one point per table.
 - **A nested Normattiva point no longer overwrites the point that holds it (#106).** Every
   `pointedList-rest-akn` at any depth in a paragraph was read as one of its points, so a list
   inside point `a)` whose first item is also `a)` was written over it: the cited `(1)(a)` would

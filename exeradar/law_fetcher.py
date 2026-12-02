@@ -581,22 +581,30 @@ def _direct_rows(table: _Element) -> list[_Element]:
     return rows
 
 
-def _annex_point(table: _Element) -> tuple[str, str] | None:
-    """(label, text) of a point laid out as a label cell and a text cell.
+def _annex_points(table: _Element) -> list[tuple[str, str, list[_Element]]]:
+    """(label, text, text cells) of each point in `table`, laid out as a label cell and a text cell.
 
     A numbered point is indented one cell further than a lettered one, so the
-    label is looked for rather than assumed to be first.
+    label is looked for rather than assumed to be first. Each row with a label
+    is a point and a row without one continues the point before it: only the
+    first row was read, and a table holding 1) and 2) lost 2) (#108).
     """
-    rows = _direct_rows(table)
-    if not rows:
-        return None
-    cells = [c for c in rows[0].children if isinstance(c, _Element) and c.tag == "td"]
-    for index, cell in enumerate(cells[:-1]):
-        match = _ANNEX_LABEL.match(_text(cell))
-        if match:
-            body = " ".join(_text(c) for c in cells[index + 1:])
-            return match.group(1), normalize_text(f"{_text(cell)} {body}")
-    return None
+    points: list[tuple[str, str, list[_Element]]] = []
+    for row in _direct_rows(table):
+        cells = [c for c in row.children if isinstance(c, _Element) and c.tag == "td"]
+        for index, cell in enumerate(cells[:-1]):
+            match = _ANNEX_LABEL.match(_text(cell))
+            if match:
+                body = cells[index + 1:]
+                text = " ".join(_text(c) for c in body)
+                points.append((match.group(1), normalize_text(f"{_text(cell)} {text}"), body))
+                break
+        else:
+            if points:
+                label, text, body = points[-1]
+                more = " ".join(_text(c) for c in cells)
+                points[-1] = (label, normalize_text(f"{text} {more}"), body + cells)
+    return points
 
 
 def _tables_within(node: _Element) -> Iterator[_Element]:
@@ -641,21 +649,18 @@ def _parse_annex(root: _Element, unit: str) -> dict[str, str]:
         if child.tag == "table":
             if wanted is not None and part != wanted:
                 continue
-            point = _annex_point(child)
-            if point is None:
-                continue
-            number, text = point
             # A bare annex keeps each point in its part: Part I and Part II are
             # both numbered from (1), and "Allegato I(1)" named both, the second
             # written over the first
             where = unit if wanted is not None or part is None else f"{unit}, {part_word} {part}"
-            ref = f"{where}({number})"
-            texts[ref] = text
-            lines.append(text)
-            for nested in _tables_within(child):
-                letter = _annex_point(nested)
-                if letter is not None:
-                    texts[f"{ref}({letter[0]})"] = letter[1]
+            for number, text, body in _annex_points(child):
+                ref = f"{where}({number})"
+                texts[ref] = text
+                lines.append(text)
+                # A point's lettered points are the tables in its own text cells
+                for nested in (table for cell in body for table in _tables_within(cell)):
+                    for letter, letter_text, _ in _annex_points(nested):
+                        texts[f"{ref}({letter})"] = letter_text
             continue
         title = _PART_TITLE.match(_text(child))
         if title:
