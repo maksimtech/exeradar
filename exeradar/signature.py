@@ -361,7 +361,24 @@ def _chain(signature, signer_serial: int | None = None) -> list[Certificate]:
     No certificate is dropped: the timestamper's is part of what the file
     carries, and the report shows the chain as well as the signer.
     """
-    certificates = [
+    certificates = _lief_certificates(signature)
+    # LIEF (mbedtls) stops reading at the first certificate it refuses, and an
+    # MD2-signed root first in the blob left it nothing: no chain, no signer,
+    # on a file Windows validates (#{issue}). asn1crypto reads them all; the
+    # longer list wins, in the same form.
+    every = _asn1_certificates(signature)
+    if every is not None and len(every) > len(certificates):
+        certificates = every
+    # Sorted, not filtered, and stable: leaves keep their relative order and
+    # the named signer is lifted to the front of them.
+    certificates.sort(key=lambda c: c.is_ca)
+    if signer_serial is not None:
+        certificates.sort(key=lambda c: int(c.serial or "0", 16) != signer_serial)
+    return certificates
+
+
+def _lief_certificates(signature) -> list[Certificate]:
+    return [
         Certificate(
             subject=str(cert.subject),
             issuer=str(cert.issuer),
@@ -373,12 +390,84 @@ def _chain(signature, signer_serial: int | None = None) -> list[Certificate]:
         )
         for cert in signature.certificates
     ]
-    # Sorted, not filtered, and stable: leaves keep their relative order and
-    # the named signer is lifted to the front of them.
-    certificates.sort(key=lambda c: c.is_ca)
-    if signer_serial is not None:
-        certificates.sort(key=lambda c: int(c.serial or "0", 16) != signer_serial)
-    return certificates
+
+
+# The short names mbedtls gives the attributes of a distinguished name, which
+# are what LIEF's str(certificate.subject) prints: "C=US, O=..., CN=...", and
+# the names LIEF adds for the attributes of an EV certificate. A type neither
+# knows is "??", as mbedtls writes it.
+_MBEDTLS_SHORT_NAMES = {
+    "2.5.4.3": "CN", "2.5.4.4": "SN", "2.5.4.5": "serialNumber", "2.5.4.6": "C",
+    "2.5.4.7": "L", "2.5.4.8": "ST", "2.5.4.10": "O", "2.5.4.11": "OU",
+    "2.5.4.12": "title", "2.5.4.16": "postalAddress", "2.5.4.17": "postalCode",
+    "2.5.4.42": "GN", "2.5.4.43": "initials", "2.5.4.44": "generationQualifier",
+    "2.5.4.45": "uniqueIdentifier", "2.5.4.46": "dnQualifier", "2.5.4.65": "pseudonym",
+    "0.9.2342.19200300.100.1.25": "DC", "1.2.840.113549.1.9.1": "emailAddress",
+    "2.5.4.15": "BUSINESS_CATEGORY",
+    "1.3.6.1.4.1.311.60.2.1.1": "JURISDICTION_OF_INCORPORATION_L",
+    "1.3.6.1.4.1.311.60.2.1.2": "JURISDICTION_OF_INCORPORATION_SP",
+    "1.3.6.1.4.1.311.60.2.1.3": "JURISDICTION_OF_INCORPORATION_C",
+}
+
+
+def _mbedtls_name(name) -> str:
+    return ", ".join(
+        " + ".join(f"{_MBEDTLS_SHORT_NAMES.get(a['type'].dotted, '??')}={_dn_value(a['value'])}" for a in rdn)
+        for rdn in name.chosen
+    )
+
+
+def _dn_value(value) -> str:
+    """An attribute value as LIEF 1.0 writes it, measured byte by byte on
+    2026-12-02: the raw bytes, a control byte (below 0x20) dropped, and
+    `,=+<>#;"\\` escaped with a backslash wherever they stand; spaces are kept
+    as they are, first and last too. The bytes read as UTF-8; where they are
+    not UTF-8, LIEF gives the repr of a bytes object, and here the bad bytes
+    are written as `\\xNN` instead."""
+    from asn1crypto import core
+
+    raw = value.chosen.contents if isinstance(value, core.Choice) else value.contents
+    out = bytearray()
+    for byte in raw:
+        if byte < 0x20:
+            continue
+        if byte in b',=+<>#;"\\':
+            out += b"\\"
+        out.append(byte)
+    return out.decode("utf-8", errors="backslashreplace")
+
+
+def _asn1_certificates(signature) -> list[Certificate] | None:
+    """Every certificate of the blob, in the form `_lief_certificates` gives,
+    read by asn1crypto; None when the blob cannot be read."""
+    try:
+        from asn1crypto import cms
+
+        listed = cms.ContentInfo.load(bytes(signature.raw_der))["content"]["certificates"]
+        out = []
+        for choice in listed or ():
+            if choice.name != "certificate":
+                continue
+            cert = choice.chosen
+            tbs = cert["tbs_certificate"]
+            validity = tbs["validity"]
+            out.append(Certificate(
+                subject=_mbedtls_name(cert.subject),
+                issuer=_mbedtls_name(cert.issuer),
+                valid_from=f"{validity['not_before'].native:%Y-%m-%d %H:%M:%S}",
+                valid_to=f"{validity['not_after'].native:%Y-%m-%d %H:%M:%S}",
+                serial=tbs["serial_number"].contents.hex(),
+                algorithm=cert["signature_algorithm"]["algorithm"].dotted,
+                # LIEF's is_ca is true when there is no basicConstraints at all,
+                # which is how a v1 root and many old leaves read (measured on
+                # 246 System32 files); the same here, so the lists agree.
+                is_ca=cert.basic_constraints_value is None or bool(cert.ca),
+            ))
+        return out
+    except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
+        # What asn1crypto raises on a blob or a field it cannot read: a blob
+        # that cannot be read lists nothing, and LIEF's list stands.
+        return None
 
 
 def _cert_date(value) -> str | None:
