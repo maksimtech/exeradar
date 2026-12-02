@@ -137,6 +137,14 @@ no version in this file has ever matched — 40 is not a month, and
   that was read no longer counts; what is appended after it still does, and a certificate table in
   which no signature was read stays unexplained, as it is for the strings. The strings still skip
   everything past the last section.
+- **A URL that ends in a version keeps its last 0 (#96).** A certificate stores a URL followed by
+  the DER tag `0` and perhaps a length byte, and the strings remove that tail when what is left
+  ends in a dot and some text. A version satisfies that too: `…/OneCollector/1.0/` was reported as
+  `…/OneCollector/1`, `https://graph.microsoft.com/v1.0` as `…/v1`, `…#X509` after `-1.0` as
+  `…#X5`. On the 4,477 PE files of System32, 49 distinct URLs came out as addresses that do not
+  exist. The tail is now removed only after a file name or a host: a dot, a letter, then letters
+  or digits (`.crl`, `.p7c`, `.com`), with percent-encoded characters allowed after them, as in
+  Microsoft's `….crl%20`. Every DER tail in those files is still removed.
 - **`OpenProcessToken` no longer makes a binary "process" (#84).** The `openprocess` prefix, meant
   for `OpenProcess`, which opens another process, also took `OpenProcessToken`. That call opens a
   process's access token, nearly always the binary's own, to read or adjust its privileges, and
