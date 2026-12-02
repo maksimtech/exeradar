@@ -46,6 +46,12 @@ _URL = re.compile(rf"""{_SCHEME}(?:(?!{_SCHEME})[^\s\x00"'<>`\\])+""", re.I)
 # `.crt`, because 't' is both DER debris and an ordinary letter.
 _DER_TAIL = re.compile(r"0[\x20-\x7e]?$")
 
+# What a DER tail follows: a file name or a host, which both end in a dot and an
+# extension or a top-level label — `.crl`, `.crt`, `.p7c`, `.com`. A letter
+# first, then letters or digits, then percent-encoded characters if any:
+# Microsoft's PCA 2011 CRL point ends in `.crl%20`.
+_BEFORE_DER_TAIL = re.compile(r"\.[A-Za-z][A-Za-z0-9]*(?:%[0-9A-Fa-f]{2})*$")
+
 _IPV4 = re.compile(r"^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$")
 # A segment cannot contain a separator, and the separator lives only in the
 # repeated group: every character has exactly one place it can go, so there is
@@ -306,14 +312,16 @@ def _unpunctuated(url: str) -> str:
 
 
 def _trim(found: str) -> str:
-    # Trim the DER tail only when what is left still ends in something that
-    # looks deliberate — a last path segment with a dot in it, which is what a
-    # CRL or certificate URL ends with. Without that guard this would turn
-    # http://example.com/v0 into http://example.com/v.
+    # Trim the DER tail only when what is left still ends the way a certificate's
+    # URL ends: a file name or a host (_BEFORE_DER_TAIL). Without a guard this
+    # would turn http://example.com/v0 into http://example.com/v. The first guard
+    # only asked for a dot in the last segment, which a version has too:
+    # `…/OneCollector/1.0/` became `…/OneCollector/1` (#96), and 49 URLs in the
+    # PE files of System32 lost their last 0 that way.
     trimmed = _DER_TAIL.sub("", found)
     if trimmed != found:
         tail = trimmed.rsplit("/", 1)[-1]
-        if tail and "." in tail:
+        if _BEFORE_DER_TAIL.search(tail):
             return trimmed
     return found
 
