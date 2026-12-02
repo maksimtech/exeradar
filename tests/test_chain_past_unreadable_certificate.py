@@ -143,6 +143,25 @@ def test_a_name_lief_escapes_reads_the_same(tmp_path):
     assert signature._asn1_certificates(signed) == signature._lief_certificates(signed)
 
 
+def test_where_lief_reads_every_certificate_they_are_not_read_again(monkeypatch):
+    """Reading every certificate with asn1crypto made `inspect` 28% slower on
+    CodSpeed (2026-12-02), on files where LIEF had read them all. The blob is
+    only counted then, and read in full only when it holds more."""
+    def read_again(_signature):
+        raise AssertionError("asn1crypto read the certificates of a file LIEF read whole")
+
+    monkeypatch.setattr(signature, "_asn1_certificates", read_again)
+    assert len(signature.inspect(FIXTURE).chain) == 4
+
+
+def test_where_lief_reads_fewer_they_are_read_again(md2_first, monkeypatch):
+    calls = []
+    real = signature._asn1_certificates
+    monkeypatch.setattr(signature, "_asn1_certificates", lambda s: calls.append(1) or real(s))
+    signature.inspect(md2_first)
+    assert calls == [1]
+
+
 def test_bytes_that_are_no_utf8_are_written_as_escapes():
     """Where LIEF gives the repr of a bytes object, `b'CN=a\\x80b'`."""
     value = x509.DirectoryString.load(b"\x0c\x03a\x80b")

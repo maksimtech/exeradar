@@ -364,11 +364,13 @@ def _chain(signature, signer_serial: int | None = None) -> list[Certificate]:
     certificates = _lief_certificates(signature)
     # LIEF (mbedtls) stops reading at the first certificate it refuses, and an
     # MD2-signed root first in the blob left it nothing: no chain, no signer,
-    # on a file Windows validates (#{issue}). asn1crypto reads them all; the
-    # longer list wins, in the same form.
-    every = _asn1_certificates(signature)
-    if every is not None and len(every) > len(certificates):
-        certificates = every
+    # on a file Windows validates (#100). asn1crypto reads them all; the
+    # longer list wins, in the same form. Only counted first: read in full on
+    # every file, they made `inspect` 28% slower where LIEF had read them all.
+    if _certificates_listed(signature) > len(certificates):
+        every = _asn1_certificates(signature)
+        if every is not None and len(every) > len(certificates):
+            certificates = every
     # Sorted, not filtered, and stable: leaves keep their relative order and
     # the named signer is lifted to the front of them.
     certificates.sort(key=lambda c: c.is_ca)
@@ -435,6 +437,18 @@ def _dn_value(value) -> str:
             out += b"\\"
         out.append(byte)
     return out.decode("utf-8", errors="backslashreplace")
+
+
+def _certificates_listed(signature) -> int:
+    """How many certificates the blob lists, 0 when it cannot be read. asn1crypto
+    reads only the headers of the set here, not the certificates."""
+    try:
+        from asn1crypto import cms
+
+        listed = cms.ContentInfo.load(bytes(signature.raw_der))["content"]["certificates"]
+        return len(listed) if listed is not None else 0
+    except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
+        return 0
 
 
 def _asn1_certificates(signature) -> list[Certificate] | None:
