@@ -117,6 +117,18 @@ no version in this file has ever matched — 40 is not a month, and
 
 ### Fixed
 
+- **Bytes between sections no longer make a valid signature `signature_invalid` (#102).**
+  - **What LIEF does:** it hands the bytes between two sections to the section that follows in the
+    section table, and an uninitialised `.bss` there, with no bytes in the file, loses them.
+  - **What happened:** on a signed Windows binary measured on 2026-12-02, LIEF's digest was not
+    the signed one, while the digest Windows and osslsigncode compute was, and Windows said Valid.
+    exeradar reported `bad_digest`, "the file does not match what was signed", and
+    `signature_invalid`, severity high.
+  - **The fix:** when LIEF reports `BAD_DIGEST`, the contiguous digest is computed. It covers every
+    byte but the CheckSum, the certificate directory entry and the table, so data after the table
+    counts too. LIEF's answer is believed only if that digest does not match either.
+  - **What did not change:** every other answer, including those for the ten altered variants of
+    the bug hunt. A file LIEF finds good is not read again.
 - **A law page whose charset is no text encoding is a fetch error (#98).** httpx keeps any
   charset `codecs.lookup` knows, and `base64`, `hex`, `rot13` and `zlib` are codecs but no text
   encodings: decoding the body with one raised `LookupError`, which nothing caught. A 200 with
