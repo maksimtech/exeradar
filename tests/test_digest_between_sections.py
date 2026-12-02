@@ -114,6 +114,18 @@ def test_bytes_after_the_certificate_table_are_still_a_bad_digest(tmp_path):
     assert "bad_digest" in signature.inspect(path).verification
 
 
+@pytest.mark.parametrize(("algorithm", "path"), [
+    ("ALGORITHMS.UNKNOWN", FIXTURE),                     # a digest hashlib does not know
+    ("ALGORITHMS.SHA_256", FIXTURE.with_name("gone.exe")),  # a file no longer there
+    ("ALGORITHMS.SHA_256", Path(__file__)),              # not a PE: the header runs past the end
+], ids=["unknown-digest", "gone", "not-a-pe"])
+def test_where_the_second_reading_cannot_be_made_lief_stands(algorithm, path):
+    from types import SimpleNamespace
+
+    signed = SimpleNamespace(content_info=SimpleNamespace(digest_algorithm=algorithm, digest=b"\x00" * 32))
+    assert signature._digest_is_windows(signed, path) is False
+
+
 def test_a_file_lief_finds_good_is_not_read_again(monkeypatch):
     def read_again(*_):
         raise AssertionError("the contiguous digest was computed for a file LIEF found good")
