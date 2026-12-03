@@ -354,7 +354,7 @@ def _embedded(path: Path) -> Signature | None:
     elif verified is False:
         detail = f"{detail}; does not check out: {', '.join(flags)}"
     if problem:
-        detail = f"{detail}; timestamp not read: {problem}"
+        detail = f"{detail}; timestamp not counted: {problem}"
 
     return Signature(
         state=SignatureState.EMBEDDED,
@@ -592,19 +592,166 @@ def timestamp_of(content) -> tuple[str | None, str | None, str | None]:
     token = unsigned.get("microsoft_time_stamp_token")
     if token is not None:
         signed = token["values"][0]["content"]
-        info = tsp.TSTInfo.load(signed["encap_content_info"]["content"].contents)
+        tst_info = signed["encap_content_info"]["content"].contents
+        info = tsp.TSTInfo.load(tst_info)
         when = info["gen_time"].native
-        return (
-            _in_utc(when),
-            _authority(signed),
-            None if when else "the token carried no gen_time",
-        )
+        if not when:
+            return None, _authority(signed), "the token carried no gen_time"
+        problem = _token_problem(info, signed, tst_info, signer["signature"].native)
+        if problem:
+            return None, None, problem
+        return _in_utc(when), _authority(signed), None
 
     counter = unsigned.get("counter_signature")
     if counter is not None:
         return _countersigned(counter["values"][0], content)
 
     return None, None, None
+
+
+# ---------------------------------------------------------------------------
+# whether a countersignature counts (#92)
+# ---------------------------------------------------------------------------
+#
+# Both forms sit in an unsigned attribute, which no signature covers (RFC 5652
+# §5.3): anyone can change one or move it from another file. What binds it is
+# inside it. Its digest is the hash of this signature's value (RFC 3161 §2.4.2
+# for the token's messageImprint, RFC 5652 §11.4 for a PKCS#9 countersignature),
+# and the authority's signature covers that digest and the time (RFC 5652
+# §5.4). Until 2026-12 none of that was checked, and LIEF believes the token
+# too: a token with its year changed to 2030 read as "timestamp 2030-08-05",
+# and one moved onto a driver whose certificate had expired made
+# `certificate_expired` disappear. A countersignature that does not verify is
+# reported as not counted, with the reason, and its time is not used.
+
+
+def _token_problem(info, signed, tst_info: bytes, outer_signature: bytes) -> str | None:
+    """Why an RFC 3161 token does not vouch for this signature, or None."""
+    imprint = info["message_imprint"]
+    if imprint["hashed_message"].native != _digest(imprint["hash_algorithm"]["algorithm"].native, outer_signature):
+        return "the token is not this signature's: its imprint covers another signature"
+    return _signer_problem(
+        signed["signer_infos"][0],
+        tst_info,
+        signed["certificates"],
+        "the authority's digest does not cover the token it signed",
+    )
+
+
+def _signer_problem(signer, covered: bytes, certificates, wrong_digest: str) -> str | None:
+    """Why `signer` does not vouch for `covered`, or None when it does.
+
+    Their `message_digest` is the hash of `covered`, and the signature is over
+    the attributes, DER-encoded with the SET tag rather than the [0] they are
+    stored under (RFC 5652 §5.4). Both forms have them: a token's content is not
+    id-data, which makes them mandatory (§5.3), and a countersignature's time is
+    one of them. Without them nothing ties the signer to `covered`.
+    """
+    from asn1crypto import core
+    from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
+
+    algorithm = signer["digest_algorithm"]["algorithm"].native
+    attributes = signer["signed_attrs"]
+    if isinstance(attributes, core.Void) or not len(attributes):
+        return "the authority signed no attributes, so nothing ties it to this signature"
+    digests = [a["values"][0].native for a in attributes if a["type"].native == "message_digest"]
+    if len(digests) != 1 or digests[0] != _digest(algorithm, covered):
+        return wrong_digest
+
+    certificate = _certificate_named(signer["sid"], certificates)
+    if certificate is None:
+        return "the authority's certificate is not in the signature"
+    try:
+        _verify(
+            certificate.public_key.dump(),
+            signer["signature"].native,
+            signer["signature_algorithm"],
+            b"\x31" + attributes.dump()[1:],
+            algorithm,
+        )
+    except InvalidSignature:
+        return "the authority's signature does not verify"
+    except (ValueError, TypeError, UnsupportedAlgorithm) as exc:
+        return f"the authority's signature could not be checked: {exc}"
+    return None
+
+
+def _digest(algorithm: str, data: bytes) -> bytes:
+    import hashlib
+
+    return hashlib.new(algorithm, data).digest()
+
+
+def _verify(public_key: bytes, value: bytes, scheme, data: bytes, algorithm: str) -> None:
+    """Raises InvalidSignature unless `value` signs `data` under `public_key`.
+
+    `public_key` is a DER SubjectPublicKeyInfo, `scheme` the SignerInfo's
+    signature algorithm, `algorithm` its digest algorithm. The keys timestamp
+    authorities sign with: RSA, in PKCS#1 v1.5 or PSS, and ECDSA. Anything else
+    raises ValueError, and the timestamp is then not counted rather than taken
+    on trust. So does MD5, whose collisions are chosen-prefix: a signature over
+    it proves no time even when it holds.
+    """
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
+
+    hashes_by_name: dict[str, hashes.HashAlgorithm] = {
+        "sha1": hashes.SHA1(), "sha224": hashes.SHA224(),
+        "sha256": hashes.SHA256(), "sha384": hashes.SHA384(), "sha512": hashes.SHA512(),
+    }
+
+    def hash_named(name: str) -> hashes.HashAlgorithm:
+        if name not in hashes_by_name:
+            raise ValueError(f"digest algorithm {name} is not supported")
+        return hashes_by_name[name]
+
+    chosen = hash_named(algorithm)
+    key = serialization.load_der_public_key(public_key)
+
+    if isinstance(key, rsa.RSAPublicKey):
+        if scheme.signature_algo == "rsassa_pss":
+            parameters = scheme["parameters"]
+            mask = parameters["mask_gen_algorithm"]["parameters"]["algorithm"].native
+            pss = padding.PSS(
+                mgf=padding.MGF1(hash_named(mask)),
+                salt_length=parameters["salt_length"].native,
+            )
+            key.verify(value, data, pss, hash_named(parameters["hash_algorithm"]["algorithm"].native))
+        else:
+            key.verify(value, data, padding.PKCS1v15(), chosen)
+    elif isinstance(key, ec.EllipticCurvePublicKey):
+        key.verify(value, data, ec.ECDSA(chosen))
+    else:
+        raise ValueError(f"a {type(key).__name__} is not a key a timestamp is signed with")
+
+
+def _certificate_named(sid, certificates):
+    """The certificate a signer identifier points at, out of the ones present.
+
+    The issuer is compared on its DER bytes first, and as a name (RFC 5280
+    §7.1, asn1crypto's `==`) only when the bytes differ: the comparison as a
+    name prepares every string of both, and was most of the time a timestamp
+    took to check (CodSpeed, 2026-12-02: 22.9 to 30.1 ms). A signer almost
+    always copies its issuer from its certificate, byte for byte.
+    """
+    from asn1crypto import x509
+
+    if sid.name == "issuer_and_serial_number":
+        serial = sid.chosen["serial_number"].native
+        issuer = sid.chosen["issuer"]
+        issuer_der = issuer.dump()
+    for wrapped in certificates or ():
+        certificate = wrapped.chosen
+        if not isinstance(certificate, x509.Certificate):
+            continue
+        if sid.name == "issuer_and_serial_number":
+            if certificate.serial_number == serial and (
+                certificate.issuer.dump() == issuer_der or certificate.issuer == issuer
+            ):
+                return certificate
+        elif sid.name == "subject_key_identifier" and certificate.key_identifier == sid.chosen.native:
+            return certificate
+    return None
 
 
 def _in_utc(when: datetime | None) -> str | None:
@@ -635,26 +782,20 @@ def _countersigned(counter, content) -> tuple[str | None, str | None, str | None
         if attribute["type"].native == "signing_time"
     ]
     when = times[0]["values"][0].native if times else None
-    return (
-        _in_utc(when),
-        _named_certificate(counter["sid"], content),
-        None if when else "the countersignature carried no signing_time",
+    certificates = content["content"]["certificates"]
+    named = _certificate_named(counter["sid"], certificates)
+    authority = _distinguished_name(named.subject) if named is not None else None
+    if not when:
+        return None, authority, "the countersignature carried no signing_time"
+    problem = _signer_problem(
+        counter,
+        content["content"]["signer_infos"][0]["signature"].native,
+        certificates,
+        "the countersignature is not this signature's: its digest covers another signature",
     )
-
-
-def _named_certificate(sid, content) -> str | None:
-    """The certificate a signer identifier points at, out of the ones present."""
-    if sid.name != "issuer_and_serial_number":
-        return None
-    issuer = sid.chosen["issuer"]
-    serial = sid.chosen["serial_number"].native
-    for wrapped in content["content"]["certificates"]:
-        certificate = wrapped.chosen
-        if getattr(certificate, "serial_number", None) != serial:
-            continue
-        if certificate.issuer == issuer:
-            return _distinguished_name(certificate.subject)
-    return None
+    if problem:
+        return None, None, problem
+    return _in_utc(when), authority, None
 
 
 # asn1crypto names an attribute type in words; LIEF, and every certificate viewer,

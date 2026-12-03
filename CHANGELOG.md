@@ -202,6 +202,19 @@ no version in this file has ever matched — 40 is not a month, and
 
 ### Security
 
+- **A countersignature counts only if it is this signature's and its authority signed it (#92).**
+  The time a file was signed sits in an unsigned attribute, which no signature covers, and it was read
+  without checking anything. With the year of `tests/fixtures/python.exe`'s token changed to 2030,
+  exeradar said "timestamp 2030-08-05"; and since `certificate_expired` is dropped when there is a
+  timestamp, a token moved onto a driver whose certificate had expired made the finding disappear.
+  A timestamp now counts only when its digest covers this signature (the RFC 3161 `messageImprint`,
+  or a PKCS#9 countersignature's `message_digest`), the authority's `message_digest` covers what it
+  signed, and the authority's signature over its signed attributes verifies with its certificate.
+  Otherwise no timestamp is reported, the detail says "timestamp not counted" and why, and an expired
+  certificate is a finding again ("with no countersignature that verifies"). An authority that
+  signed over MD5 is not counted either: MD5 collisions are chosen-prefix, so such a signature
+  proves no time even when it verifies. Checking a signature needs a cryptographic library:
+  `cryptography` is added, at 50.0.2 under the 14-day rule.
 - **One private reporting channel on GitHub, the same in every Radar (#90, maksimtech/apkradar#153).** GitHub's private vulnerability reporting is open on this repository since 2026-11-28, next to
   <security@maksimtech.com> with its GPG key, and `SECURITY.md` links it
   (`https://github.com/maksimtech/exeradar/security/advisories/new`).
