@@ -447,6 +447,21 @@ def _without_update_marks(text: str) -> str:
     return normalize_text(_CLOSING_HALF.sub("", _OPENING_HALF.sub(" ", text)))
 
 
+def _outermost(node: _Element, cls: str) -> Iterator[_Element]:
+    """The elements of class `cls` inside `node`, not those inside them.
+
+    A paragraph's points are its outermost lists; a list inside a point is part
+    of that point's text. Read at every depth, a nested "a)" was written over
+    the point "a)" that holds it (#106).
+    """
+    for child in node.children:
+        if isinstance(child, _Element):
+            if cls in child.classes:
+                yield child
+            else:
+                yield from _outermost(child, cls)
+
+
 def _parse_normattiva_article(root: _Element, number: str) -> dict[str, str]:
     """
     Normattiva layout (Akoma Ntoso): <h2 class="article-num-akn" id="art_20">
@@ -470,7 +485,7 @@ def _parse_normattiva_article(root: _Element, number: str) -> dict[str, str]:
             match = _PARAGRAPH.match(_without_update_marks(_text(num)) + " ") if num is not None else None
             paragraph = match.group(1) if match else None   # "3", "3-bis"
             points = {}
-            for item in (e for e in _elements(comma) if "pointedList-rest-akn" in e.classes):
+            for item in _outermost(comma, "pointedList-rest-akn"):
                 point = _without_update_marks(_text(item))
                 letter = _POINT.match(point)
                 if letter and paragraph is not None:
@@ -566,22 +581,45 @@ def _direct_rows(table: _Element) -> list[_Element]:
     return rows
 
 
-def _annex_point(table: _Element) -> tuple[str, str] | None:
-    """(label, text) of a point laid out as a label cell and a text cell.
+def _annex_points(table: _Element) -> list[tuple[str, str, list[_Element]]]:
+    """(label, text, text cells) of each point in `table`, laid out as a label cell and a text cell.
 
     A numbered point is indented one cell further than a lettered one, so the
-    label is looked for rather than assumed to be first.
+    label is looked for rather than assumed to be first. Each row with a label
+    is a point and a row without one continues the point before it: only the
+    first row was read, and a table holding 1) and 2) lost 2) (#108).
     """
-    rows = _direct_rows(table)
-    if not rows:
-        return None
-    cells = [c for c in rows[0].children if isinstance(c, _Element) and c.tag == "td"]
-    for index, cell in enumerate(cells[:-1]):
-        match = _ANNEX_LABEL.match(_text(cell))
-        if match:
-            body = " ".join(_text(c) for c in cells[index + 1:])
-            return match.group(1), normalize_text(f"{_text(cell)} {body}")
-    return None
+    points: list[tuple[str, str, list[_Element]]] = []
+    for row in _direct_rows(table):
+        cells = [c for c in row.children if isinstance(c, _Element) and c.tag == "td"]
+        for index, cell in enumerate(cells[:-1]):
+            match = _ANNEX_LABEL.match(_text(cell))
+            if match:
+                body = cells[index + 1:]
+                text = " ".join(_text(c) for c in body)
+                points.append((match.group(1), normalize_text(f"{_text(cell)} {text}"), body))
+                break
+        else:
+            if points:
+                label, text, body = points[-1]
+                more = " ".join(_text(c) for c in cells)
+                points[-1] = (label, normalize_text(f"{text} {more}"), body + cells)
+    return points
+
+
+def _tables_within(node: _Element) -> Iterator[_Element]:
+    """The tables inside `node`, not those inside them.
+
+    A numbered point's lettered points are the tables in it; a table inside a
+    lettered point is a sub-point of that letter and part of its text. Read at
+    every depth, a roman (i) inside j) was taken for the letter i) (#104).
+    """
+    for child in node.children:
+        if isinstance(child, _Element):
+            if child.tag == "table":
+                yield child
+            else:
+                yield from _tables_within(child)
 
 
 def _parse_annex(root: _Element, unit: str) -> dict[str, str]:
@@ -611,23 +649,18 @@ def _parse_annex(root: _Element, unit: str) -> dict[str, str]:
         if child.tag == "table":
             if wanted is not None and part != wanted:
                 continue
-            point = _annex_point(child)
-            if point is None:
-                continue
-            number, text = point
             # A bare annex keeps each point in its part: Part I and Part II are
             # both numbered from (1), and "Allegato I(1)" named both, the second
             # written over the first
             where = unit if wanted is not None or part is None else f"{unit}, {part_word} {part}"
-            ref = f"{where}({number})"
-            texts[ref] = text
-            lines.append(text)
-            for nested in _elements(child):
-                if nested.tag != "table" or nested is child:
-                    continue
-                letter = _annex_point(nested)
-                if letter is not None:
-                    texts[f"{ref}({letter[0]})"] = letter[1]
+            for number, text, body in _annex_points(child):
+                ref = f"{where}({number})"
+                texts[ref] = text
+                lines.append(text)
+                # A point's lettered points are the tables in its own text cells
+                for nested in (table for cell in body for table in _tables_within(cell)):
+                    for letter, letter_text, _ in _annex_points(nested):
+                        texts[f"{ref}({letter})"] = letter_text
             continue
         title = _PART_TITLE.match(_text(child))
         if title:

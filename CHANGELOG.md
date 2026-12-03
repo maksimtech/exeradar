@@ -117,6 +117,33 @@ no version in this file has ever matched — 40 is not a month, and
 
 ### Fixed
 
+- **An annex table with more than one row keeps every row (#108).** Only the first row of a point's
+  table was read: a table holding 1) and 2) gave "1) uno", and "due" was in neither the text nor its
+  hash. Every row is read now: one with a label is a point, one without continues the point before
+  it, and a point's lettered points are the tables in its own cells. Latent: the CRA excerpt lays
+  out one point per table.
+- **A nested Normattiva point no longer overwrites the point that holds it (#106).** Every
+  `pointedList-rest-akn` at any depth in a paragraph was read as one of its points, so a list
+  inside point `a)` whose first item is also `a)` was written over it: the cited `(1)(a)` would
+  have carried the sub-point alone. Only the outermost lists are the paragraph's points now; a
+  nested one stays in the text of its point. Latent: no recorded Normattiva page has nested lists.
+- **A sub-point nested in an annex letter no longer takes that letter's place (#104).** Every table
+  at any depth under a numbered point was read as one of its lettered points, so a roman `(i)`
+  inside `j)` was written over the letter `i)`: `Allegato I, Parte I(2)(i)` would have carried the
+  text of the sub-point. Only the tables directly in a numbered point are its letters now; one
+  inside a letter stays in that letter's text. Latent: the CRA points exeradar cites were right.
+- **Bytes between sections no longer make a valid signature `signature_invalid` (#102).**
+  - **What LIEF does:** it hands the bytes between two sections to the section that follows in the
+    section table, and an uninitialised `.bss` there, with no bytes in the file, loses them.
+  - **What happened:** on a signed Windows binary measured on 2026-12-02, LIEF's digest was not
+    the signed one, while the digest Windows and osslsigncode compute was, and Windows said Valid.
+    exeradar reported `bad_digest`, "the file does not match what was signed", and
+    `signature_invalid`, severity high.
+  - **The fix:** when LIEF reports `BAD_DIGEST`, the contiguous digest is computed. It covers every
+    byte but the CheckSum, the certificate directory entry and the table, so data after the table
+    counts too. LIEF's answer is believed only if that digest does not match either.
+  - **What did not change:** every other answer, including those for the ten altered variants of
+    the bug hunt. A file LIEF finds good is not read again.
 - **A law page whose charset is no text encoding is a fetch error (#98).** httpx keeps any
   charset `codecs.lookup` knows, and `base64`, `hex`, `rot13` and `zlib` are codecs but no text
   encodings: decoding the body with one raised `LookupError`, which nothing caught. A 200 with

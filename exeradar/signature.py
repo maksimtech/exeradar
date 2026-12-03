@@ -23,8 +23,10 @@ the file still matches what somebody signed, not whether anybody should have.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import struct
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -273,7 +275,7 @@ def _verdict(flags) -> tuple[bool | None, tuple[str, ...]]:
     return None, names
 
 
-def _verification(binary) -> int:
+def _verification(binary, path: Path | None = None) -> int:
     """LIEF's answer about the first signature, assembled from its two parts.
 
     `verify_signature()` adds BAD_SIGNATURE whenever the signature check did not
@@ -286,10 +288,51 @@ def _verification(binary) -> int:
     BAD_SIGNATURE as well, while the signature itself checks out. The signature's
     own flags come from `Signature.check()`, which sets BAD_SIGNATURE only when the
     signature does not verify.
+
+    LIEF's BAD_DIGEST is believed only if the digest Windows computes does not
+    match either (#102): `_contiguous_digest`, read from `path`, and only then.
     """
     digest = binary.verify_signature(lief.PE.Signature.VERIFICATION_CHECKS.HASH_ONLY)
     bad_digest = int(lief.PE.Signature.VERIFICATION_FLAGS.BAD_DIGEST)
-    return (int(digest) & bad_digest) | int(binary.signatures[0].check())
+    flags = int(digest) & bad_digest
+    if flags and path is not None and _digest_is_windows(binary.signatures[0], path):
+        flags = 0
+    return flags | int(binary.signatures[0].check())
+
+
+def _contiguous_digest(data: bytes, algorithm: str) -> bytes:
+    """The Authenticode digest of the PE `data` as Windows and osslsigncode compute it.
+
+    Every byte of the file, in order, except the CheckSum, the certificate
+    table's own directory entry and the table itself: the bytes between
+    two sections are in it. LIEF hands those bytes to the section that follows in
+    the section table, and an uninitialised `.bss` there, with no bytes in the
+    file, loses them; on one signed binary measured on 2026-12-02 LIEF's digest
+    was then not the signed one while this one was, and Windows said Valid.
+    """
+    header = struct.unpack_from("<I", data, 0x3C)[0]
+    optional = header + 24
+    magic = struct.unpack_from("<H", data, optional)[0]
+    checksum = optional + 64
+    entry = optional + (96 if magic == 0x10B else 112) + 4 * 8   # IMAGE_DIRECTORY_ENTRY_SECURITY
+    table, size = struct.unpack_from("<II", data, entry)
+    digest = hashlib.new(algorithm)
+    # Bytes after the table are hashed too: Windows calls such a file not signed,
+    # and it is not the one that was
+    for start, stop in ((0, checksum), (checksum + 4, entry), (entry + 8, table), (table + size, len(data))):
+        digest.update(data[start:stop])
+    return digest.digest()
+
+
+def _digest_is_windows(signed, path: Path) -> bool:
+    """Whether the digest `signed` carries is the contiguous digest of the file at `path`."""
+    try:
+        algorithm = str(signed.content_info.digest_algorithm).rsplit(".", 1)[-1].replace("_", "").lower()
+        return _contiguous_digest(path.read_bytes(), algorithm) == bytes(signed.content_info.digest)
+    except (OSError, ValueError, struct.error):
+        # A file that cannot be read again, a digest hashlib does not know, a
+        # header that runs past the end: LIEF's answer stands
+        return False
 
 
 def _embedded(path: Path) -> Signature | None:
@@ -303,7 +346,7 @@ def _embedded(path: Path) -> Signature | None:
     signature = binary.signatures[0]
     chain = _chain(signature, _signer_serial(signature))
     stamp, stamper, problem = _timestamp(path)
-    verified, flags = _verdict(_verification(binary))
+    verified, flags = _verdict(_verification(binary, path))
 
     detail = f"embedded {signature.digest_algorithm}".replace("ALGORITHMS.", "")
     if verified is None:
