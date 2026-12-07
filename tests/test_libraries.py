@@ -43,8 +43,12 @@ SYSTEM_CURL = Path(r"C:\Windows\System32\curl.exe")
 # code. The expected version is now read out of the same bytes by a pattern
 # written here, the library's own statement of itself; what is asserted is
 # unchanged: which library, that version, and nothing else.
+#
+# zlib's own number has two parts as well as three: Git for Windows 2.56.1
+# (2026-12-07) ships `inflate 1.4 Copyright 1995-2026`, which the three-part
+# pattern did not read, and the test failed on the machine again.
 _STATED = {
-    "zlib": rb"(?:de|in)flate (\d+\.\d+\.\d+) Copyright",
+    "zlib": rb"(?:de|in)flate (\d+\.\d+(?:\.\d+)?) Copyright",
     "expat": rb"expat_(\d+\.\d+\.\d+)",
     "openssl": rb"OpenSSL (\d+\.\d+\.\d+) \d{1,2} [A-Z][a-z]{2} \d{4}",
     "libssh2": rb"libssh2-(\d+\.\d+\.\d+)/",
@@ -444,6 +448,14 @@ def test_a_dll_that_is_one_known_library_reports_that_library(path, library):
         pytest.skip(f"{path.name} is not installed here")
 
     data = path.read_bytes()
+    # A build that does not state its version where _STATED looks is the same
+    # case as a file that is not there: nothing on this machine to measure
+    # against. The libssh2-1.dll of Git for Windows 2.56.1 carries no
+    # `libssh2-1.11.1/` build path, only the handshake banner, which exeradar
+    # does not read on purpose (see
+    # test_two_numbers_in_one_string_and_only_one_belongs_to_the_library).
+    if not re.search(_STATED[library], data):
+        pytest.skip(f"{path.name} does not state its {library} version here")
     found = {(lib.name, lib.version) for lib in libraries.versions_in(strings.extract_raw(data))}
     assert found == {(library, _stated(data, library))}
 
