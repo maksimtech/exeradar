@@ -12,6 +12,14 @@ no version in this file has ever matched — 40 is not a month, and
 
 ## [Unreleased]
 
+### Security
+
+- **The two glibc entries are deleted: the published image has Debian's fix.** CVE-2026-19499
+  (`strfmon()`) and CVE-2026-5435 (the resolver printing functions) were accepted on 2026-11-21
+  against glibc 2.41-12+deb13u4 in the image published for 2026.46, with review on 2026-12-08. The
+  image published for 2026.47, built from scratch, carries libc6 2.41-12+deb13u5 on amd64 and
+  arm64 (measured with `dpkg` in the pulled image), and Docker Scout reports neither.
+
 ## [2026.47] - 2026-12-07
 
 ### Changed
