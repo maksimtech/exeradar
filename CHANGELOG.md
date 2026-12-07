@@ -12,6 +12,8 @@ no version in this file has ever matched — 40 is not a month, and
 
 ## [Unreleased]
 
+## [2026.47] - 2026-12-07
+
 ### Changed
 
 - **The Pythons exeradar promises follow Python's own release cycle, read as data, as in apkradar
@@ -1641,7 +1643,8 @@ signing, and the legal provisions the findings concern.
   `LibraryNotFoundError`.
 - Requires Python 3.11 or later; tested on 3.11, 3.12, 3.13 and 3.14.
 
-[Unreleased]: https://github.com/maksimtech/exeradar/compare/v2026.46...HEAD
+[Unreleased]: https://github.com/maksimtech/exeradar/compare/v2026.47...HEAD
+[2026.47]: https://github.com/maksimtech/exeradar/compare/v2026.46...v2026.47
 [2026.46]: https://github.com/maksimtech/exeradar/compare/v2026.45...v2026.46
 [2026.45]: https://github.com/maksimtech/exeradar/compare/v2026.44...v2026.45
 [2026.44]: https://github.com/maksimtech/exeradar/compare/v2026.43...v2026.44
