@@ -13,6 +13,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 PUBLISH = WORKFLOWS / "docker.yml"
@@ -34,6 +36,28 @@ def test_the_image_is_published_under_both_tags():
 
     assert f"{IMAGE}:latest" in workflow
     assert f"{IMAGE}:${{{{ steps.version.outputs.VERSION }}}}" in workflow
+
+
+def test_every_published_image_is_built_without_cache():
+    """The Dockerfile runs `apt-get upgrade`, and a cached copy of that layer keeps
+    Debian's patches out of the image. The push read the layer cache of earlier
+    builds (`cache-from: type=gha`). mailradar's workflow did the same, and its
+    release image of 2026-12-07 shipped openssl 3.5.9-1~deb13u1 three days after
+    DSA-6682-1 had published 3.5.10-1~deb13u1 (maksimtech/mailradar#218).
+    """
+    doc = yaml.safe_load(published())
+    steps = [step for job in doc["jobs"].values() for step in job.get("steps", [])]
+    pushes = [
+        step for step in steps
+        if str(step.get("uses", "")).startswith("docker/build-push-action@")
+        and step.get("with", {}).get("push") is True
+    ]
+    assert pushes, "no step pushes an image"
+    for step in pushes:
+        with_ = step["with"]
+        assert with_.get("no-cache") is True, step.get("name")
+        assert "cache-from" not in with_, step.get("name")
+        assert with_.get("pull") is True, step.get("name")
 
 
 def test_the_smoke_test_runs_before_anything_is_pushed():

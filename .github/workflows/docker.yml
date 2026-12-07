@@ -90,5 +90,9 @@ jobs:
           tags: |
             maksimtech/exeradar:latest
             maksimtech/exeradar:${{ steps.version.outputs.VERSION }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # Every image this job publishes is built from scratch. A cached
+          # `apt-get upgrade` layer keeps Debian's patches out: mailradar's release
+          # image of 2026-12-07 reused one and shipped openssl 3.5.9, three days
+          # after DSA-6682-1 (maksimtech/mailradar#218).
+          pull: true
+          no-cache: true
