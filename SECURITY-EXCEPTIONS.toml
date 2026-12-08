@@ -36,7 +36,7 @@
 # Two different cases, which every scanner prints identically as "no fix
 # available", read out of the security tracker with `patchradar debian`:
 #
-#   zlib, perl   open in bookworm, trixie, sid and forky alike, nothing
+#   perl         open in bookworm, trixie, sid and forky alike, nothing
 #                scheduled anywhere. Waiting is not a plan; the Debian bug is
 #                where evidence goes.
 #   attr, acl    already fixed in unstable, filed no-dsa for trixie *because the
@@ -54,23 +54,12 @@
 #         2.4.0-1, not backported because the fix adds the acl_*_at() ABI; a
 #         local TOCTOU in recursive setfacl/chacl.
 # exeradar runs none of those programs.
+#
+# zlib has no entry since 2026-12-08, because it was fixed: CVE-2026-85091 stood
+# here as open in every suite until DSA-6613-1 (2026-11-07) fixed it in trixie at
+# 1:1.3.dfsg+really1.3.1-1+deb13u1, the version the image published for 2026.47
+# carries on amd64 and arm64. Docker Scout closed its alert on 2026-11-09.
 # ─────────────────────────────────────────────────────────────────────────────
-
-[[exception]]
-id = "CVE-2026-85091"
-source = "Docker Scout"
-where = "zlib 1:1.3.dfsg+really1.3.1-1, python:3.14-slim-trixie base image"
-why = """
-Debian reports no fixed version in any suite — open in bookworm, trixie, sid and \
-forky, urgency not yet assigned, Debian bug 1146895. There is nothing to wait \
-for and nothing to ask for; what moves a flaw in this state is evidence on that \
-bug.
-
-An out-of-bounds write reached through gzprintf. exeradar decompresses nothing: \
-it reads executables with LIEF and scans their bytes, and the only zlib in the \
-path is Python's own module under httpx, on responses to requests exeradar made.
-"""
-review_by = "2026-12-31"
 
 [[exception]]
 id = "CVE-2026-82560"
