@@ -217,7 +217,7 @@ def _install_run() -> str:
 def test_the_dependencies_are_the_lock_s_with_their_hashes():
     """The image took whatever the ranges in pyproject.toml allowed on the day it was
     built, not what uv.lock holds under the 14-day rule.
-    The image published for 2026.47, measured on 2026-12-08, had 10 of its 24
+    The image published for 2026.47, measured on 2026-12-08, had 10 of its 23
     dependencies at another version than uv.lock, among them cryptography 51.0.1, a
     major release the lock has not taken, for 50.0.2.
     Now the dependencies are uv.lock's, exported at build time with their hashes, and
