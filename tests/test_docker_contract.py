@@ -11,6 +11,7 @@ is the point, because the machine this was written on does not have one.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import yaml
@@ -102,9 +103,7 @@ def test_the_published_image_is_built_from_the_tag_not_from_pypi():
     Where the checkout stands is a separate question, and the answer used to be "the
     default branch" — see the rebuild case further down.
     """
-    assert "pip install --no-cache-dir --root-user-action=ignore /app/src" in (
-        DOCKERFILE.read_text(encoding="utf-8")
-    )
+    assert re.search(r"pip install [^&;\n]*\s/app/src(\s|$)", DOCKERFILE.read_text(encoding="utf-8"))
     assert "wait_for_pypi" not in published()
     # Nothing to parameterise: the three that still install from the index pass a
     # source and a version in, and a build-arg here would mean the image had learned
@@ -181,3 +180,79 @@ def test_the_build_check_runs_on_its_own():
 
     assert "pull_request" in triggers, "a change that breaks the image should say so in its PR"
     assert "push" in triggers, "and on main, because that is what the next release builds"
+
+
+# --- The image installs uv.lock ----------------------------------------------
+# uv is in the build for one command, `uv export`, and comes from its own image,
+# pinned to a release and its digest; Renovate moves both, after the 14 days.
+UV_MOUNT = re.compile(
+    r"--mount=from=ghcr\.io/astral-sh/uv:(\d+\.\d+\.\d+)@sha256:[0-9a-f]{64},source=/uv,target=(\S+)"
+)
+
+
+def _dockerfile_runs() -> list[str]:
+    """Every RUN of the Dockerfile as one string, continuation lines joined."""
+    joined: list[str] = []
+    current: list[str] | None = None
+    for raw in DOCKERFILE.read_text(encoding="utf-8").splitlines():
+        line = raw.rstrip()
+        if current is None:
+            if not line.startswith("RUN "):
+                continue
+            current = [line[len("RUN "):].rstrip("\\").strip()]
+        else:
+            current.append(line.rstrip("\\").strip())
+        if not line.endswith("\\"):
+            joined.append(" ".join(current))
+            current = None
+    return joined
+
+
+def _install_run() -> str:
+    """The RUN that installs exeradar and what it depends on."""
+    (run,) = [run for run in _dockerfile_runs() if "pip install" in run and "/app/" in run]
+    return run
+
+
+def test_the_dependencies_are_the_lock_s_with_their_hashes():
+    """The image took whatever the ranges in pyproject.toml allowed on the day it was
+    built, not what uv.lock holds under the 14-day rule.
+    The image published for 2026.47, measured on 2026-12-08, had 10 of its 24
+    dependencies at another version than uv.lock, among them cryptography 51.0.1, a
+    major release the lock has not taken, for 50.0.2.
+    Now the dependencies are uv.lock's, exported at build time with their hashes, and
+    pip refuses anything else; exeradar itself goes in without its dependencies, and
+    `pip check` says the two agree. The same change as maksimtech/apkradar#178."""
+    text = DOCKERFILE.read_text(encoding="utf-8")
+    copies = [line for line in text.splitlines() if line.startswith("COPY ") and "/app/" in line]
+    assert any("uv.lock" in line.split() for line in copies), copies
+
+    run = _install_run()
+    export = re.search(r"uv export ([^&]*)", run)
+    assert export, "nothing exports uv.lock"
+    for flag in ("--frozen", "--no-dev", "--no-emit-project"):
+        assert flag in export.group(1), flag
+    requirements = re.search(r"-o (\S+)", export.group(1))
+    assert requirements, "the export goes to no file"
+
+    installs = re.findall(r"pip install ([^;&|]*)", run)
+    from_lock = [i for i in installs if f"-r {requirements.group(1)}" in i]
+    assert len(from_lock) == 1, installs
+    assert "--require-hashes" in from_lock[0] and "--only-binary :all:" in from_lock[0]
+    assert run.index(from_lock[0]) > export.start(), "installed before it is exported"
+    for install in installs:
+        if install is not from_lock[0]:
+            assert "--no-deps" in install, f"pip resolves exeradar's dependencies again: {install}"
+    assert re.search(r"\bpip check\b", run), "nothing checks that the lock satisfies exeradar"
+
+
+def test_uv_comes_pinned_and_does_not_stay():
+    """A bind mount from uv's image, pinned to a release and its digest: the binary
+    runs during that one RUN and is not in any layer. A `COPY --from` or a
+    `pip install uv` would leave it in the image for the scanners and for nobody."""
+    run = _install_run()
+    assert UV_MOUNT.search(run), "uv is not mounted from a pinned image"
+    assert run.startswith("--mount="), "the mount belongs to the RUN that exports"
+    text = DOCKERFILE.read_text(encoding="utf-8")
+    assert not re.search(r"COPY\s+--from=\S*uv", text)
+    assert not re.search(r"pip install[^\n]*\buv\b", text)

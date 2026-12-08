@@ -29,9 +29,25 @@ WORKDIR /app
 # `pip uninstall` is the last pip call in this file, because it removes pip. A
 # package that is not installed is a warning and not an error, so the build does
 # not depend on which of the three the base image happens to ship.
-COPY pyproject.toml README.md LICENSE /app/src/
+#
+# The dependencies are uv.lock's: `uv export` writes them with their hashes, pip
+# installs that list with `--require-hashes`, and exeradar goes in after them with
+# `--no-deps`. The ranges in pyproject.toml used to be resolved here on the day of
+# the build, and the image of 2026.47 carried 10 of its 24 dependencies at another
+# version than the lock's, which holds them under the 14-day rule: cryptography 51
+# among them, a major release the lock has not taken. `pip check` stops the build
+# if the lock does not satisfy exeradar. `--only-binary :all:` on the lock's list,
+# so no dependency is compiled while building, under QEMU for arm64.
+#
+# uv comes from its own image, pinned to a release and its digest, as a bind
+# mount: it runs for the export and is in no layer of this image.
+COPY pyproject.toml uv.lock README.md LICENSE /app/src/
 COPY exeradar/ /app/src/exeradar/
-RUN pip install --no-cache-dir --root-user-action=ignore /app/src && \
+RUN --mount=from=ghcr.io/astral-sh/uv:0.13.9@sha256:d3b601f0c7b118bc1753febf7c41cc80981df678445e0254284eecf84db79a7d,source=/uv,target=/usr/local/bin/uv \
+    uv export --frozen --no-dev --no-emit-project --no-header --format requirements.txt --project /app/src -o /app/src/requirements.txt && \
+    pip install --no-cache-dir --root-user-action=ignore --only-binary :all: --require-hashes -r /app/src/requirements.txt && \
+    pip install --no-cache-dir --root-user-action=ignore --no-deps /app/src && \
+    pip check && \
     rm -rf /app/src && \
     pip uninstall --yes --root-user-action=ignore pip setuptools wheel
 
