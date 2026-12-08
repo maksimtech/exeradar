@@ -33,7 +33,7 @@ WORKDIR /app
 # The dependencies are uv.lock's: `uv export` writes them with their hashes, pip
 # installs that list with `--require-hashes`, and exeradar goes in after them with
 # `--no-deps`. The ranges in pyproject.toml used to be resolved here on the day of
-# the build, and the image of 2026.47 carried 10 of its 24 dependencies at another
+# the build, and the image of 2026.47 carried 10 of its 23 dependencies at another
 # version than the lock's, which holds them under the 14-day rule: cryptography 51
 # among them, a major release the lock has not taken. `pip check` stops the build
 # if the lock does not satisfy exeradar. `--only-binary :all:` on the lock's list,
