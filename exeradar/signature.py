@@ -23,6 +23,7 @@ the file still matches what somebody signed, not whether anybody should have.
 
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import json
 import os
@@ -890,6 +891,23 @@ def _could_not_tell(reason: str) -> Signature:
     )
 
 
+def _system_folder() -> str:
+    """The folder Windows names as its system folder; OSError when it names none.
+
+    Asked of Windows and not read from SystemRoot or windir, which hold whatever
+    the process that started this one put there.
+    """
+    if sys.platform != "win32":
+        raise FileNotFoundError("there is no Windows system folder on this platform")
+    buffer = ctypes.create_unicode_buffer(260)   # MAX_PATH
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    # 0 when it fails; the length it needs, and nothing written, when it does not fit
+    length = kernel32.GetSystemDirectoryW(buffer, len(buffer))
+    if not 0 < length < len(buffer):
+        raise OSError(f"Windows did not name its system folder, error {ctypes.get_last_error()}")
+    return buffer.value
+
+
 def _ask_powershell(path: Path) -> subprocess.CompletedProcess[str]:
     """Run the one script path B has, about `path`, and return what it said."""
     # The path travels in an environment variable and is never part of the
@@ -922,8 +940,9 @@ def _ask_powershell(path: Path) -> subprocess.CompletedProcess[str]:
     # from pwsh. Without the variable, Windows PowerShell builds its default path.
     env = {name: value for name, value in os.environ.items() if name.upper() != "PSMODULEPATH"}
     env[_TARGET_VARIABLE] = str(path)
+    powershell = os.path.join(_system_folder(), "WindowsPowerShell", "v1.0", "powershell.exe")
     return subprocess.run(
-        ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+        [powershell, "-NoProfile", "-NonInteractive", "-Command", script],
         capture_output=True, text=True, encoding="utf-8", errors="replace",
         timeout=_POWERSHELL_TIMEOUT, env=env,
     )
