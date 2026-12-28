@@ -187,6 +187,10 @@ file with no embedded signature may be perfectly signed and the tool cannot
 tell. Returning `1` there would fail a build over a missing capability rather
 than over the file; `|| exit` still catches it.
 
+`verify` says whether the file is the one that was signed, not whether the
+certificate that signed it is to be trusted: a file signed with a self-signed
+certificate exits `0`, whatever name the certificate carries.
+
 ## Legal citations
 
 `law_checker` maps findings to the provisions they concern — Cyber Resilience

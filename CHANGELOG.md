@@ -14,6 +14,8 @@ no version in this file has ever matched — 40 is not a month, and
 
 ### Fixed
 
+- **Old SHA-1 countersignatures over the bare digest count again, as in Windows.** Since 2026.47 their time was
+  dropped, and a validly signed file whose certificate had since expired was reported as `certificate_expired`.
 - **Renovate moves the Scout binary's commit and tag with docker/scout-action, in the same pull
   request.** The github-actions manager updates only the `uses: docker/scout-action@<sha> # vX.Y.Z`
   line; the commit and tag that `.github/scripts/fetch_scout_binary.sh` is called with, one step
