@@ -244,6 +244,37 @@ def test_windows_not_naming_its_folder_settles_nothing(others, unsigned_pe_path,
     assert others.started == []
 
 
+def _windows_that_answers(monkeypatch, length: int, folder: str = "") -> None:
+    """GetSystemDirectoryW replaced by its two outcomes, so what is made of them is checked on every platform."""
+    def get_system_directory(buffer, size):
+        if folder:
+            buffer.value = folder
+        return length
+
+    def win_dll(name, **kwargs):
+        assert name == "kernel32"
+        return SimpleNamespace(GetSystemDirectoryW=get_system_directory)
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(ctypes, "WinDLL", win_dll, raising=False)
+    monkeypatch.setattr(ctypes, "get_last_error", lambda: 5, raising=False)
+
+
+@pytest.mark.parametrize("folder", ["C:\\Windows\\system32", "D:\\" + "w" * 256], ids=["usual", "longest that fits"])
+def test_the_folder_windows_answers_is_the_one_returned(monkeypatch, folder):
+    _windows_that_answers(monkeypatch, len(folder), folder)
+
+    assert signature._system_folder() == folder
+
+
+@pytest.mark.parametrize("length", [0, 260, 10_000], ids=["it failed", "one too long", "far too long"])
+def test_no_folder_is_made_up_when_windows_names_none(monkeypatch, length):
+    _windows_that_answers(monkeypatch, length)
+
+    with pytest.raises(OSError, match="did not name its system folder, error 5"):
+        signature._system_folder()
+
+
 @pytest.mark.skipif(WINDOWS, reason="the system folder exists only on Windows")
 def test_off_windows_no_program_of_that_name_is_started(others, unsigned_pe_path):
     others.first_in_path()
