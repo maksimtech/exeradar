@@ -12,8 +12,12 @@ no version in this file has ever matched — 40 is not a month, and
 
 ## [Unreleased]
 
+## [2026.47.1] - 2026-12-29
+
 ### Fixed
 
+- **Old SHA-1 countersignatures over the bare digest count again, as in Windows.** Since 2026.47 their time was
+  dropped, and a validly signed file whose certificate had since expired was reported as `certificate_expired`.
 - **Renovate moves the Scout binary's commit and tag with docker/scout-action, in the same pull
   request.** The github-actions manager updates only the `uses: docker/scout-action@<sha> # vX.Y.Z`
   line; the commit and tag that `.github/scripts/fetch_scout_binary.sh` is called with, one step
@@ -28,7 +32,7 @@ no version in this file has ever matched — 40 is not a month, and
   resolved the ranges in `pyproject.toml` on the day of the build: the image published for 2026.47
   carried 10 of its 23 dependencies at another version than `uv.lock`, which holds them under the
   14-day rule (measured on 2026-12-08), among them cryptography 51.0.1, a major release the lock
-  has not taken, for 50.0.2. The build now runs `uv export --frozen --no-dev --no-emit-project` and
+  had not taken, for 50.0.2. The build now runs `uv export --frozen --no-dev --no-emit-project` and
   installs that list with `pip install --require-hashes --only-binary :all:`; exeradar goes in
   after it with `--no-deps`, and `pip check` stops the build if the lock does not satisfy it. uv
   0.13.9 comes from its own image, pinned to its digest, as a bind mount: it is in no layer of the
@@ -36,6 +40,8 @@ no version in this file has ever matched — 40 is not a month, and
 
 ### Security
 
+- **On Windows, exeradar no longer runs a PowerShell found in the current folder.** It starts the one in the system
+  folder, by its full path. Update if you use exeradar on Windows: the answer decided if a file was signed.
 - **glibc CVE-2026-146838 is accepted: no locale in the image uses CP1255 or CP1258.** The flaw needs one of them
   to be selected; the image has only C, C.utf8 and POSIX. Debian has no fix in trixie. Review by 2027-03-31.
 - **The 26 accepted findings due on 2026-12-31 were reviewed: 21 renewed with new proofs, 5 deleted.** LIEF parses
@@ -1724,7 +1730,8 @@ signing, and the legal provisions the findings concern.
   `LibraryNotFoundError`.
 - Requires Python 3.11 or later; tested on 3.11, 3.12, 3.13 and 3.14.
 
-[Unreleased]: https://github.com/maksimtech/exeradar/compare/v2026.47...HEAD
+[Unreleased]: https://github.com/maksimtech/exeradar/compare/v2026.47.1...HEAD
+[2026.47.1]: https://github.com/maksimtech/exeradar/compare/v2026.47...v2026.47.1
 [2026.47]: https://github.com/maksimtech/exeradar/compare/v2026.46...v2026.47
 [2026.46]: https://github.com/maksimtech/exeradar/compare/v2026.45...v2026.46
 [2026.45]: https://github.com/maksimtech/exeradar/compare/v2026.44...v2026.45

@@ -103,6 +103,7 @@ def powershell(monkeypatch):
 
     fake_run.result = _Completed(REPLIES["catalog"]["stdout"])
     monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(signature, "_system_folder", lambda: r"C:\Windows\System32")
     return fake_run, calls
 
 

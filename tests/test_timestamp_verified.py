@@ -291,6 +291,147 @@ def test_an_md5_signature_is_refused_not_trusted():
         signature._verify(_public(key), value, scheme, DATA, "md5")
 
 
+# ── the old form: the digest alone, without its DigestInfo ──────────────────
+#
+# PKCS#1 v1.5 signs a DigestInfo, which names the hash next to the digest
+# (RFC 8017 §9.2). Old timestamp authorities signed the 20 bytes of the SHA-1
+# alone, and Windows takes it. The blocks are built here byte by byte: a library
+# only makes the right ones.
+
+
+@pytest.fixture(scope="module")
+def rsa_key():
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+def _block(content: bytes, padding: int | None = None, after: bytes = b"") -> bytes:
+    """00 01 FF..FF 00 `content` `after`, as long as the key: 256 bytes."""
+    padding = 253 - len(content) - len(after) if padding is None else padding
+    return b"\x00\x01" + b"\xff" * padding + b"\x00" + content + after
+
+
+def _signed_block(key, block: bytes) -> bytes:
+    assert len(block) == 256
+    numbers = key.private_numbers()
+    return pow(int.from_bytes(block, "big"), numbers.d, numbers.public_numbers.n).to_bytes(256, "big")
+
+
+def _check(key, block: bytes, algorithm: str, data: bytes = DATA, scheme: str = "rsassa_pkcs1v15") -> None:
+    from asn1crypto import algos
+
+    signed = _signed_block(key, block)
+    signature._verify(_public(key), signed, algos.SignedDigestAlgorithm({"algorithm": scheme}), data, algorithm)
+
+
+SHA1 = hashlib.sha1(DATA).digest()
+SHA1_PREFIX = bytes.fromhex("3021300906052b0e03021a05000414")
+
+
+@pytest.mark.parametrize("scheme", ["rsassa_pkcs1v15", "sha1_rsa"])
+def test_a_bare_sha1_digest_is_accepted(rsa_key, scheme):
+    _check(rsa_key, _block(SHA1), "sha1", scheme=scheme)
+
+
+def test_a_sha1_digest_in_its_digestinfo_is_still_accepted(rsa_key):
+    """The normal form, built with the same helper: what the refusals below
+    refuse is the block, not the way this file makes one."""
+    _check(rsa_key, _block(SHA1_PREFIX + SHA1), "sha1")
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        pytest.param(_block(SHA1, after=b"\x00"), id="one byte after the digest"),
+        pytest.param(_block(SHA1, padding=8, after=b"\x5a" * 225), id="short padding, the rest after the digest"),
+        pytest.param(_block(b"\x5a" * 225 + SHA1, padding=8), id="short padding, the rest before the digest"),
+        pytest.param(b"\x00\x01" + b"\xff" * 7 + b"\x00" + b"\x5a" * 226 + SHA1, id="seven bytes of padding"),
+        pytest.param(b"\x00\x01" + b"\xff" * 232 + b"\xfe\x00" + SHA1, id="a padding byte that is not FF"),
+        pytest.param(b"\x00\x02" + b"\xff" * 233 + b"\x00" + SHA1, id="the block type of encryption"),
+        pytest.param(_block(SHA1[:-1]), id="nineteen bytes of the digest"),
+        pytest.param(_block(b""), id="no digest"),
+        pytest.param(_block(hashlib.sha1(DATA + b".").digest()), id="the digest of other data"),
+        pytest.param(_block(hashlib.md5(DATA).digest()), id="a bare MD5"),
+        pytest.param(_block(hashlib.sha256(DATA).digest()), id="a bare SHA-256 called SHA-1"),
+        pytest.param(_block(SHA1_PREFIX + SHA1, after=b"\x00"), id="one byte after the DigestInfo"),
+    ],
+)
+def test_any_other_block_is_refused(rsa_key, block):
+    from cryptography.exceptions import InvalidSignature
+
+    with pytest.raises(InvalidSignature):
+        _check(rsa_key, block, "sha1")
+
+
+@pytest.mark.parametrize("algorithm", ["sha224", "sha256", "sha384", "sha512"])
+def test_a_bare_digest_is_accepted_for_sha1_only(rsa_key, algorithm):
+    from cryptography.exceptions import InvalidSignature
+
+    with pytest.raises(InvalidSignature):
+        _check(rsa_key, _block(hashlib.new(algorithm, DATA).digest()), algorithm)
+
+
+def test_a_bare_md5_digest_is_refused_as_md5_is(rsa_key):
+    with pytest.raises(ValueError, match="md5 is not supported"):
+        _check(rsa_key, _block(hashlib.md5(DATA).digest()), "md5")
+
+
+def test_a_bare_digest_is_not_accepted_where_pss_is_named(rsa_key):
+    from asn1crypto import algos
+    from cryptography.exceptions import InvalidSignature
+
+    scheme = algos.SignedDigestAlgorithm({
+        "algorithm": "rsassa_pss",
+        "parameters": {
+            "hash_algorithm": {"algorithm": "sha1"},
+            "mask_gen_algorithm": {"algorithm": "mgf1", "parameters": {"algorithm": "sha1"}},
+            "salt_length": 20,
+        },
+    })
+
+    with pytest.raises(InvalidSignature):
+        signature._verify(_public(rsa_key), _signed_block(rsa_key, _block(SHA1)), scheme, DATA, "sha1")
+
+
+def _countersigned_with_a_bare_digest(key, over: bytes | None = None):
+    """Canon's blob, its countersignature made again by `key` over a bare SHA-1.
+
+    `over` is what is signed instead of the countersignature's own attributes.
+    """
+    from asn1crypto import keys
+
+    content = cms.ContentInfo.load(CANON.read_bytes())
+    signer = content["content"]["signer_infos"][0]
+    counter = next(a for a in signer["unsigned_attrs"] if a["type"].native == "counter_signature")["values"][0]
+    authority = signature._certificate_named(counter["sid"], content["content"]["certificates"])
+    authority["tbs_certificate"]["subject_public_key_info"] = keys.PublicKeyInfo.load(_public(key))
+    for attribute in counter["signed_attrs"]:
+        if attribute["type"].native == "message_digest":
+            attribute["values"] = [hashlib.sha1(signer["signature"].native).digest()]
+    counter["digest_algorithm"] = {"algorithm": "sha1"}
+    counter["signature_algorithm"] = {"algorithm": "rsassa_pkcs1v15"}
+    covered = b"\x31" + counter["signed_attrs"].dump(force=True)[1:]
+    digest = hashlib.sha1(covered if over is None else over).digest()
+    counter["signature"] = _signed_block(key, _block(digest))
+    return content
+
+
+def test_the_time_of_a_countersignature_over_a_bare_digest_counts(rsa_key):
+    when, authority, problem = signature.timestamp_of(_countersigned_with_a_bare_digest(rsa_key))
+
+    assert problem is None
+    assert when is not None and when.startswith("2022-03-09")
+    assert authority is not None and "DigiCert Timestamp 2021" in authority
+
+
+def test_a_bare_digest_of_something_else_gives_no_time(rsa_key):
+    when, authority, problem = signature.timestamp_of(_countersigned_with_a_bare_digest(rsa_key, over=b"else"))
+
+    assert when is None and authority is None
+    assert problem == "the authority's signature does not verify"
+
+
 @pytest.mark.parametrize(("hash_algorithm", "mask"), [("sha3_256", "sha256"), ("sha256", "md5")])
 def test_pss_parameters_not_known_are_refused_not_trusted(hash_algorithm, mask):
     """PSS names its own hash and mask: one not supported is refused the same
