@@ -12,6 +12,11 @@ no version in this file has ever matched — 40 is not a month, and
 
 ## [Unreleased]
 
+### Security
+
+- **SQLite FTS5 CVE-2026-159452 is accepted: no exeradar command loads the library.** Debian has no fix in
+  trixie. The entry names no scanner, so it covers both Docker Scout and Trivy. Review by 2027-03-31.
+
 ## [2026.47.1] - 2026-12-29
 
 ### Fixed

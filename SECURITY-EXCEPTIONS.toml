@@ -672,3 +672,33 @@ nothing in the image runs an FTS5 query. The measurements are at the head of \
 this block.
 """
 review_by = "2027-03-31"
+
+[[exception]]
+id = "CVE-2026-159452"
+where = "sqlite3 3.46.1-7+deb13u2 (libsqlite3-0), python slim-trixie base image"
+why = """
+SQLite before 3.55.0: an FTS5 heap buffer overflow in \
+fts5PoslistFilterCallback(), reached by a column-filtered MATCH query on a \
+malformed FTS5 index, in a database file the attacker supplies or through \
+SQL that writes the FTS5 shadow tables (CVE record of 2026-12-24).
+
+No `source`, on purpose. Trivy rated it high on 2026-12-31 (code-scanning \
+alert 120); Docker Scout reads the same package and may report it at any \
+scan. An entry tied to Trivy would leave Docker Scout's alert unexplained, \
+and the reason is the same whoever reports it.
+
+Debian, read on 2027-01-01: trixie is vulnerable, no-dsa, "Minor issue"; \
+fixed in forky and sid at 3.55.0-1. The function is in 3.46.1, and the \
+image's library runs a column-filtered MATCH query.
+
+Present and not reached: no exeradar command loads the library. Measured on \
+2027-01-01 in the image built that day from main (da754f3), on amd64 and \
+arm64, by recording the libraries of every process and every database opened \
+or SQL text given to SQLite: 40 runs that cover the four commands, on sound \
+and malformed executables and on two SQLite databases with an FTS5 table, \
+one of them corrupted. None had the library loaded, no database was opened \
+and no SQL was run: to exeradar a database is one more file that is not an \
+executable. A Python that queries an FTS5 table, the control, was seen doing \
+all three. See also the head of this block.
+"""
+review_by = "2027-03-31"
